@@ -6,6 +6,7 @@ import {
   hasUnreadMentions,
   markMentionAsRead,
   extractMentions,
+  mentionsUser,
 } from '../notificationHelpers'
 import type { RoomNotification, MentionInfo } from '../types'
 
@@ -172,6 +173,19 @@ describe('notificationHelpers', () => {
   })
 
   describe('extractMentions', () => {
+    it('only notifies the resolved recipient, including users with the same display name', () => {
+      const message = 'Hi <mention data-user-id="12">@"小林 Lee"</mention>'
+      expect(mentionsUser(message, { id: 12, name: 'New name' })).toBe(true)
+      expect(mentionsUser(message, { id: 1, name: '小林 Lee' })).toBe(false)
+      expect(mentionsUser(message, null)).toBe(false)
+    })
+
+    it('matches the full nickname in older plain-text messages', () => {
+      const message = '@Anna 和 @"小林 Lee"'
+      expect(mentionsUser(message, { id: 12, name: '小林 lee' })).toBe(true)
+      expect(mentionsUser(message, { id: 1, name: 'Ann' })).toBe(false)
+    })
+
     it('should extract mentions from message', () => {
       expect(extractMentions('Hello @Alice and @Bob')).toEqual(['@Alice', '@Bob'])
     })

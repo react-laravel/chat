@@ -1,4 +1,5 @@
 import type { RoomNotification, MentionInfo } from '../types'
+import { matchMentions } from '../../utils/message-text'
 
 /**
  * 计算总未读数
@@ -73,6 +74,19 @@ export const markMentionAsRead = (mentions: MentionInfo[], messageId: number): M
  * 检查消息中是否包含提及
  */
 export const extractMentions = (message: string): string[] => {
-  const mentionRegex = /@\w+/g
-  return message.match(mentionRegex) ?? []
+  return Array.from(matchMentions(message), match => match[0])
+}
+
+export function mentionsUser(message: string, user: { id: number; name: string } | null): boolean {
+  if (!user) return false
+  // Prefer the API's resolved account IDs. Older plain-text messages only carry names.
+  if (message.includes('<mention data-user-id="')) {
+    return message.includes(`<mention data-user-id="${user.id}">`)
+  }
+
+  const name = user.name.toLowerCase()
+  return extractMentions(message).some(token => {
+    const target = token.startsWith('@"') ? token.slice(2, -1) : token.slice(1)
+    return target.toLowerCase() === name
+  })
 }

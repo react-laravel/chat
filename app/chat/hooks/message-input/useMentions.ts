@@ -1,5 +1,6 @@
 import { useState, useMemo, useCallback } from 'react'
 import { MAX_MENTION_SUGGESTIONS } from '@/app/chat/utils/message-input/constants'
+import { formatMention } from '@/app/chat/utils/message-text'
 import type { MentionSuggestion } from '@/app/chat/types/messageInput'
 
 interface OnlineUser {
@@ -22,7 +23,7 @@ export function useMentions(roomUsers: OnlineUser[]) {
     const query = mentionQuery.toLowerCase()
     return roomUsers
       .filter(
-        user => user.name.toLowerCase().includes(query) || user.email.toLowerCase().includes(query)
+        user => user.name.toLowerCase().includes(query) || user.email?.toLowerCase().includes(query)
       )
       .slice(0, MAX_MENTION_SUGGESTIONS)
   }, [roomUsers, mentionQuery, showMentions])
@@ -30,7 +31,7 @@ export function useMentions(roomUsers: OnlineUser[]) {
   // 检查@提及
   const checkForMentions = useCallback((text: string, cursorPos: number) => {
     const beforeCursor = text.slice(0, cursorPos)
-    const mentionMatch = beforeCursor.match(/@(\w*)$/)
+    const mentionMatch = beforeCursor.match(/@([\p{L}\p{N}_.-]*)$/u)
 
     if (mentionMatch) {
       setMentionQuery(mentionMatch[1])
@@ -48,7 +49,8 @@ export function useMentions(roomUsers: OnlineUser[]) {
     (user: MentionSuggestion, message: string, setMessage: (msg: string) => void) => {
       const beforeMention = message.slice(0, mentionPosition)
       const afterMention = message.slice(mentionPosition + mentionQuery.length + 1) // +1 表示@符号
-      const newMessage = `${beforeMention}@${user.name} ${afterMention}`
+      const insertion = formatMention(user.name) + ' '
+      const newMessage = beforeMention + insertion + afterMention
 
       setMessage(newMessage)
       setShowMentions(false)
@@ -56,7 +58,7 @@ export function useMentions(roomUsers: OnlineUser[]) {
 
       return {
         newMessage,
-        newCursorPos: beforeMention.length + user.name.length + 2, // +2 表示@和空格
+        newCursorPos: beforeMention.length + insertion.length,
       }
     },
     [mentionPosition, mentionQuery]

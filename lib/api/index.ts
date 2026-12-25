@@ -1,6 +1,6 @@
 'use client'
 
-import { ensureCsrfCookie, getXsrfTokenFromCookie } from './browser-request'
+import { authenticatedBrowserFetch } from './browser-auth'
 
 export class ApiError extends Error {
   constructor(
@@ -31,8 +31,6 @@ interface ApiEnvelope<T> {
   errors?: unknown
 }
 
-const SAFE_METHODS = new Set(['GET', 'HEAD', 'OPTIONS'])
-
 export function unwrapApiPayload<T>(payload: unknown): T {
   if (payload && typeof payload === 'object' && 'success' in payload && 'data' in payload) {
     return (payload as ApiEnvelope<T>).data as T
@@ -46,27 +44,11 @@ export async function apiRequest<T>(
   data?: unknown,
   options: { suppressUnauthorizedRedirect?: boolean; signal?: AbortSignal } = {}
 ): Promise<T> {
-  const normalizedMethod = method.toUpperCase()
   const path = endpoint.startsWith('/') ? endpoint : `/${endpoint}`
-
-  if (!SAFE_METHODS.has(normalizedMethod)) await ensureCsrfCookie()
-
-  const headers = new Headers({
-    Accept: 'application/json',
-    'X-Requested-With': 'XMLHttpRequest',
-  })
-  const isFormData = data instanceof FormData
-  if (!isFormData) headers.set('Content-Type', 'application/json')
-
-  const xsrfToken = getXsrfTokenFromCookie()
-  if (!SAFE_METHODS.has(normalizedMethod) && xsrfToken) headers.set('X-XSRF-TOKEN', xsrfToken)
-
-  const response = await fetch(`/api${path}`, {
-    method: normalizedMethod,
-    credentials: 'include',
+  const response = await authenticatedBrowserFetch(`/api${path}`, {
+    method,
     signal: options.signal,
-    headers,
-    body: data === undefined ? undefined : isFormData ? data : JSON.stringify(data),
+    body: data instanceof FormData ? data : JSON.stringify(data),
   })
 
   let payload: ApiEnvelope<T> | null = null

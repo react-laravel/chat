@@ -24,6 +24,7 @@ import { useMessageInput } from '@/app/chat/hooks/message-input/useMessageInput'
 import { useMentions } from '@/app/chat/hooks/message-input/useMentions'
 import { useMessageInputHandlers } from '@/app/chat/hooks/message-input/useMessageInputHandlers'
 import { MAX_MESSAGE_LENGTH } from '@/app/chat/utils/message-input/constants'
+import { formatMention } from '@/app/chat/utils/message-text'
 import type { MessageInputProps } from '@/app/chat/types/messageInput'
 import type { ChatMessage, OnlineUser } from '@/app/chat/types'
 
@@ -96,8 +97,7 @@ export function MessageInput({
     )
       return
     appliedMention.current = mentionRequest.id
-    const name = /\s/.test(mentionRequest.name) ? `"${mentionRequest.name}"` : mentionRequest.name
-    const next = `${message}${message && !/\s$/.test(message) ? ' ' : ''}@${name} `
+    const next = `${message}${message && !/\s$/.test(message) ? ' ' : ''}${formatMention(mentionRequest.name)} `
     if (next.length > MAX_MESSAGE_LENGTH) return
     setMessage(next)
     textareaRef.current?.focus()

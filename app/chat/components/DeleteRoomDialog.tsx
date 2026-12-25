@@ -13,7 +13,7 @@ import {
 import { Button } from '@/components/ui/button'
 import { Input } from '@/components/ui/input'
 import { Label } from '@/components/ui/label'
-
+import { ApiRequestError, del } from '@/lib/api'
 import useChatStore from '@/app/chat/chatStore'
 import type { ChatRoom } from '../types'
 
@@ -24,7 +24,6 @@ interface DeleteRoomDialogProps {
 }
 
 export function DeleteRoomDialog({ room, open, onOpenChange }: DeleteRoomDialogProps) {
-  const { rooms, setRooms, currentRoom, setCurrentRoom } = useChatStore()
   const [confirmationText, setConfirmationText] = useState('')
   const [isDeleting, setIsDeleting] = useState(false)
   const [error, setError] = useState<string | null>(null)
@@ -33,30 +32,21 @@ export function DeleteRoomDialog({ room, open, onOpenChange }: DeleteRoomDialogP
   const hasOnlineUsers = (room.online_count ?? 0) > 0
 
   const handleDelete = async () => {
-    if (!isConfirmed) return
+    if (!isConfirmed || isDeleting) return
 
     setIsDeleting(true)
     setError(null)
 
     try {
-      // In a real app, this would make an API call to delete the room
-      // For now, we'll simulate the deletion
-      await new Promise(resolve => setTimeout(resolve, 1000))
-
-      // Remove room from store
-      const updatedRooms = rooms.filter(r => r.id !== room.id)
-      setRooms(updatedRooms)
-
-      // If this was the current room, clear it
-      if (currentRoom?.id === room.id) {
-        setCurrentRoom(null)
-      }
-
-      // Close dialog
+      await del(`/chat/rooms/${room.id}`)
+      const state = useChatStore.getState()
+      state.setRooms(state.rooms.filter(item => item.id !== room.id))
       onOpenChange(false)
       setConfirmationText('')
     } catch (error) {
-      setError(error instanceof Error ? error.message : 'Failed to delete room')
+      const details = error instanceof ApiRequestError ? error.data?.errors : undefined
+      const reason = Array.isArray(details) ? details.find(item => typeof item === 'string') : null
+      setError(reason || (error instanceof Error ? error.message : 'Failed to delete room'))
     } finally {
       setIsDeleting(false)
     }
@@ -79,8 +69,8 @@ export function DeleteRoomDialog({ room, open, onOpenChange }: DeleteRoomDialogP
             Delete Room
           </DialogTitle>
           <DialogDescription>
-            This action cannot be undone. This will permanently delete the room and all its
-            messages.
+            Deleting this room removes it from the room list for everyone and ends access to its
+            message history.
           </DialogDescription>
         </DialogHeader>
 
@@ -89,8 +79,8 @@ export function DeleteRoomDialog({ room, open, onOpenChange }: DeleteRoomDialogP
             <div className="flex items-start gap-2 rounded-lg border border-yellow-200 bg-yellow-50 p-3 text-yellow-800 dark:border-yellow-800 dark:bg-yellow-900/20 dark:text-yellow-200">
               <AlertTriangle className="mt-0.5 h-4 w-4 flex-shrink-0" />
               <p className="text-sm">
-                This room currently has {room.online_count} online user(s). Deleting it will
-                disconnect all users.
+                This room currently has {room.online_count} online user(s). Other online users
+                must leave before you can delete it.
               </p>
             </div>
           )}
@@ -98,7 +88,9 @@ export function DeleteRoomDialog({ room, open, onOpenChange }: DeleteRoomDialogP
           {error && (
             <div className="flex items-start gap-2 rounded-lg border border-red-200 bg-red-50 p-3 text-red-800 dark:border-red-800 dark:bg-red-900/20 dark:text-red-200">
               <AlertTriangle className="mt-0.5 h-4 w-4 flex-shrink-0" />
-              <p className="text-sm">{error}</p>
+              <p role="alert" className="text-sm">
+                {error}
+              </p>
             </div>
           )}
 

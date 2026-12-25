@@ -1,8 +1,9 @@
-import { render } from '@testing-library/react'
+import { act, fireEvent, render } from '@testing-library/react'
 import userEvent from '@testing-library/user-event'
 import { describe, expect, it, vi } from 'vitest'
 import { DeleteRoomDialog } from '../DeleteRoomDialog'
 import type { ChatRoom } from '@/app/chat/types'
+import useChatStore from '@/app/chat/chatStore'
 
 const mockRoom: ChatRoom = {
   id: 1,
@@ -16,21 +17,8 @@ const mockRoom: ChatRoom = {
   online_count: 0,
 }
 
-// Mock the chat store
-const mockRooms: ChatRoom[] = [mockRoom]
-const mockSetRooms = vi.fn()
-const mockSetCurrentRoom = vi.fn()
-
-vi.mock('@/app/chat/chatStore', () => ({
-  default: () => ({
-    rooms: mockRooms,
-    currentRoom: null,
-    setRooms: mockSetRooms,
-    setCurrentRoom: mockSetCurrentRoom,
-  }),
-}))
-
 describe('DeleteRoomDialog', () => {
+  const fetchMock = vi.fn<typeof fetch>()
   const defaultProps = {
     room: mockRoom,
     open: true,
@@ -39,8 +27,15 @@ describe('DeleteRoomDialog', () => {
 
   beforeEach(() => {
     vi.clearAllMocks()
-    mockRooms.length = 0
-    mockRooms.push(mockRoom)
+    document.cookie = 'XSRF-TOKEN=test; Path=/'
+    vi.stubGlobal('fetch', fetchMock)
+    useChatStore.getState().reset()
+    useChatStore.setState({ rooms: [mockRoom], currentRoom: mockRoom })
+  })
+
+  afterEach(() => {
+    document.cookie = 'XSRF-TOKEN=; Max-Age=0; Path=/'
+    vi.unstubAllGlobals()
   })
 
   it('renders dialog when open', () => {
@@ -94,5 +89,62 @@ describe('DeleteRoomDialog', () => {
 
     await user.click(getByRole('button', { name: 'Cancel' }))
     expect(onOpenChange).toHaveBeenCalledWith(false)
+    expect(fetchMock).not.toHaveBeenCalled()
+  })
+
+  it('waits for deletion to succeed and preserves other rooms selected in the meantime', async () => {
+    const pending = Promise.withResolvers<Response>()
+    fetchMock.mockReturnValueOnce(pending.promise)
+    const view = render(<DeleteRoomDialog {...defaultProps} />)
+
+    fireEvent.change(view.getByPlaceholderText(mockRoom.name), { target: { value: mockRoom.name } })
+    await act(async () => {
+      fireEvent.click(view.getByRole('button', { name: 'Delete Room' }))
+    })
+    expect(fetchMock).toHaveBeenCalledExactlyOnceWith(
+      '/api/chat/rooms/1',
+      expect.objectContaining({ method: 'DELETE' })
+    )
+    expect(view.getByRole('button', { name: 'Deleting...' })).toBeDisabled()
+    expect(useChatStore.getState().rooms).toEqual([mockRoom])
+    expect(defaultProps.onOpenChange).not.toHaveBeenCalled()
+
+    const otherRoom = { ...mockRoom, id: 2, name: 'Other Room' }
+    useChatStore.setState({ rooms: [mockRoom, otherRoom], currentRoom: otherRoom })
+    await act(async () => pending.resolve(Response.json({ success: true, data: [] })))
+    expect(useChatStore.getState().rooms).toEqual([otherRoom])
+    expect(useChatStore.getState().currentRoom).toEqual(otherRoom)
+    expect(defaultProps.onOpenChange).toHaveBeenCalledWith(false)
+  })
+
+  it('keeps the room and allows retry when the server reports another online user', async () => {
+    const reason = 'Cannot delete room with active users. Please wait for all users to leave.'
+    fetchMock
+      .mockResolvedValueOnce(
+        Response.json(
+          { success: false, message: 'Failed to delete room', errors: [reason] },
+          { status: 422 }
+        )
+      )
+      .mockResolvedValueOnce(Response.json({ success: true, data: [] }))
+    const view = render(<DeleteRoomDialog {...defaultProps} />)
+    fireEvent.change(view.getByPlaceholderText(mockRoom.name), { target: { value: mockRoom.name } })
+    const confirm = view.getByRole('button', { name: 'Delete Room' })
+    await act(async () => {
+      fireEvent.click(confirm)
+    })
+
+    expect(view.getByRole('alert')).toHaveTextContent(reason)
+    expect(defaultProps.onOpenChange).not.toHaveBeenCalled()
+    expect(useChatStore.getState().currentRoom).toEqual(mockRoom)
+    expect(useChatStore.getState().rooms).toEqual([mockRoom])
+
+    await act(async () => {
+      fireEvent.click(confirm)
+    })
+    expect(fetchMock).toHaveBeenCalledTimes(2)
+    expect(useChatStore.getState().rooms).toEqual([])
+    expect(useChatStore.getState().currentRoom).toBeNull()
+    expect(defaultProps.onOpenChange).toHaveBeenCalledWith(false)
   })
 })

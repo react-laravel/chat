@@ -1,4 +1,4 @@
-import { describe, expect, it } from 'vitest'
+import { describe, expect, it, vi } from 'vitest'
 import { renderHook, act } from '@testing-library/react'
 import { useMentions } from '../useMentions'
 
@@ -123,6 +123,20 @@ describe('useMentions', () => {
   })
 
   describe('insertMention', () => {
+    it('completes a Chinese prefix and places the caret after the entire quoted name', () => {
+      const member = createUser(8, '小林 Lee', '')
+      const { result } = renderHook(() => useMentions([...users, member]))
+      const message = '问 @小！'
+      act(() => result.current.checkForMentions(message, 4))
+      expect(result.current.mentionSuggestions).toEqual([member])
+      const setMessage = vi.fn()
+      act(() => {
+        const inserted = result.current.insertMention(member, message, setMessage)
+        expect(inserted.newCursorPos).toBe('问 @"小林 Lee" '.length)
+      })
+      expect(setMessage).toHaveBeenCalledWith('问 @"小林 Lee" ！')
+    })
+
     it('should insert mention into message', () => {
       const { result } = renderHook(() => useMentions(users))
       let message = 'Hello @ali'

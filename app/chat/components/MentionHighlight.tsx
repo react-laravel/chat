@@ -2,6 +2,7 @@
 
 import { useMemo, useCallback } from 'react'
 import { cn } from '@/lib/helpers'
+import { matchMentions } from '../utils/message-text'
 import useAuthStore from '@/stores/authStore'
 
 interface MentionHighlightProps {
@@ -29,13 +30,10 @@ export function MentionHighlight({ text, className, onMentionClick }: MentionHig
   const parsedContent = useMemo<MentionMatch[]>(() => {
     if (!text) return [{ type: 'text', content: '' }]
 
-    // Regex to match @username or @"display name" patterns
-    const mentionRegex = /@(?:"([^"]+)"|([\p{L}\p{N}_.-]+))/gu
     const parts: MentionMatch[] = []
     let lastIndex = 0
-    let match: RegExpExecArray | null
 
-    while ((match = mentionRegex.exec(text)) !== null) {
+    for (const match of matchMentions(text)) {
       // Add text before mention
       if (match.index > lastIndex) {
         parts.push({
@@ -123,22 +121,11 @@ export function useMentionDetection(text: string) {
       }
     }
 
-    const mentionRegex = /@(?:"([^"]+)"|([\p{L}\p{N}_.-]+))/gu
-    const mentions: string[] = []
-    let match: RegExpExecArray | null
-    let hasCurrentUserMention = false
-
-    while ((match = mentionRegex.exec(text)) !== null) {
-      const username = (match[1] || match[2] || '').toLowerCase()
-      mentions.push(username)
-      if (username === currentUsername) {
-        hasCurrentUserMention = true
-      }
-    }
+    const mentions = extractMentions(text).map(name => name.toLowerCase())
 
     return {
       hasMentions: mentions.length > 0,
-      hasCurrentUserMention,
+      hasCurrentUserMention: mentions.includes(currentUsername),
       mentions,
     }
   }, [text, currentUsername])
@@ -148,20 +135,7 @@ export function useMentionDetection(text: string) {
  * Utility function to extract mentions from text
  */
 export function extractMentions(text: string): string[] {
-  if (!text) return []
-
-  const mentionRegex = /@(?:"([^"]+)"|([\p{L}\p{N}_.-]+))/gu
-  const mentions: string[] = []
-  let match: RegExpExecArray | null
-
-  while ((match = mentionRegex.exec(text)) !== null) {
-    const username = match[1] || match[2]
-    if (username) {
-      mentions.push(username)
-    }
-  }
-
-  return mentions
+  return Array.from(matchMentions(text), match => match[1] || match[2])
 }
 
 /**
@@ -170,16 +144,6 @@ export function extractMentions(text: string): string[] {
 export function containsMention(text: string, username: string): boolean {
   if (!text || !username) return false
 
-  const mentionRegex = /@(?:"([^"]+)"|([\p{L}\p{N}_.-]+))/gu
-  let match: RegExpExecArray | null
   const usernameLower = username.toLowerCase()
-
-  while ((match = mentionRegex.exec(text)) !== null) {
-    const mentionedUsername = (match[1] || match[2] || '').toLowerCase()
-    if (mentionedUsername === usernameLower) {
-      return true
-    }
-  }
-
-  return false
+  return extractMentions(text).some(name => name.toLowerCase() === usernameLower)
 }

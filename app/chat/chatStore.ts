@@ -2,7 +2,8 @@
 // 2026-03-20 AI refactor: extracted duplicated toPagination to lib/utils/pagination.ts
 
 import { create } from 'zustand'
-import { mergeMessages } from './utils/merge-messages'
+import { messageText } from './utils/message-text'
+import { findMissingMessageIds, mergeMessages } from './utils/merge-messages'
 import { persist, createJSONStorage } from 'zustand/middleware'
 import type { ChatRoom, ChatMessage, OnlineUser, CreateRoomData, MessagePagination } from './types'
 import { ApiRequestError, get as apiGet, post as apiPost } from '@/lib/api'
@@ -25,7 +26,7 @@ import {
   incrementRoomUnreadCount,
   hasUnreadMentions,
   markMentionAsRead,
-  extractMentions,
+  mentionsUser,
 } from './stores/utils/notificationHelpers'
 import type { NotificationSettings, RoomNotification, MentionInfo } from './stores/types'
 import { toPagination, type JsonApiPaginatedResponse } from '@/lib/utils/pagination'
@@ -404,8 +405,10 @@ const useChatStore = create<ChatState>()(
           }
 
           // 检查提及
-          const mentions = extractMentions(message.message)
-          if (mentions.length > 0 && state.notificationSettings.mentionNotifications) {
+          if (
+            state.notificationSettings.mentionNotifications &&
+            mentionsUser(message.message, useAuthStore.getState().user)
+          ) {
             get().addMention({
               messageId: message.id,
               roomId: roomId,
@@ -416,7 +419,7 @@ const useChatStore = create<ChatState>()(
             // 显示提及的浏览器通知
             if (state.notificationSettings.browserNotifications) {
               get().showBrowserNotification(`${message.user.name} 提及了你`, {
-                body: message.message,
+                body: messageText(message.message),
                 tag: `mention-${message.id}`,
               })
             }
@@ -427,7 +430,7 @@ const useChatStore = create<ChatState>()(
             const room = state.rooms.find(r => r.id === roomId)
             if (room) {
               get().showBrowserNotification(`${room.name} 有新消息`, {
-                body: `${message.user.name}: ${message.message}`,
+                body: `${message.user.name}: ${messageText(message.message)}`,
                 tag: `room-${roomId}`,
               })
             }
@@ -509,6 +512,7 @@ const useChatStore = create<ChatState>()(
         const generation = sessionGeneration
         const roomKey = String(roomId)
         if (get().loadingMessageRooms[roomKey]) return
+        const messagesBeforeRequest = get().messages[roomKey] ?? []
         set(state => ({
           loadingMessageRooms: { ...state.loadingMessageRooms, [roomKey]: true },
           messageLoadErrors: { ...state.messageLoadErrors, [roomKey]: undefined },
@@ -521,28 +525,35 @@ const useChatStore = create<ChatState>()(
           )
           if (generation !== sessionGeneration) return
           const pagination = toPagination(response)
-          set(state => ({
-            messages: {
-              ...state.messages,
-              [roomKey]: mergeMessages(state.messages[roomKey] ?? [], response.data)
-                .filter(message => !state.deletedMessageIds[roomKey]?.includes(message.id))
-                .map(message =>
-                  message.reply_to_id &&
-                  state.deletedMessageIds[roomKey]?.includes(message.reply_to_id)
-                    ? {
-                        ...message,
-                        reply_to: {
-                          id: message.reply_to_id,
-                          deleted: true,
-                          message: null,
-                          user: null,
-                        },
-                      }
-                    : message
-                ),
-            },
-            messagesPagination: { ...state.messagesPagination, [roomKey]: pagination },
-          }))
+          const missing = findMissingMessageIds(messagesBeforeRequest, pagination)
+          set(state => {
+            const deleted = new Set([...(state.deletedMessageIds[roomKey] ?? []), ...missing])
+            for (const message of response.data) {
+              if (message.reply_to?.deleted) deleted.add(message.reply_to.id)
+            }
+            return {
+              deletedMessageIds: { ...state.deletedMessageIds, [roomKey]: [...deleted] },
+              messages: {
+                ...state.messages,
+                [roomKey]: mergeMessages(state.messages[roomKey] ?? [], response.data)
+                  .filter(message => !deleted.has(message.id))
+                  .map(message =>
+                    message.reply_to_id && deleted.has(message.reply_to_id)
+                      ? {
+                          ...message,
+                          reply_to: {
+                            id: message.reply_to_id,
+                            deleted: true,
+                            message: null,
+                            user: null,
+                          },
+                        }
+                      : message
+                  ),
+              },
+              messagesPagination: { ...state.messagesPagination, [roomKey]: pagination },
+            }
+          })
         } catch (error) {
           if (generation !== sessionGeneration) return
           if (error instanceof ApiRequestError && error.status === 404) {
